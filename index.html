@@ -177,7 +177,7 @@ let lastDone = null, toastTimer = null;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
-const isToday = (t) => t.today === today();
+const isToday = (t) => !!t.today;   // 「今日」は完了するか外すまで残る（日をまたいでも消えない）
 // ルーティンを今日やったか（日付が変わると外れる）
 const isDone = (t) => t.routine && t.done === today();
 const color = (p) => PALETTE[(p.color || 0) % PALETTE.length];
