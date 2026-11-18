@@ -535,6 +535,10 @@ async function pull() {
     const d = await api();
     setStatus('');
     if (saving || dirty || isEditing() || $('sheetBg').classList.contains('show')) return;
+    if (rev > 0 && d.rev < rev) {
+      // Google 側のデータがリセットされた（版数が戻った）→ 受け取らずに、こちらのデータを送り直す
+      save(); return;
+    }
     if (d.rev !== rev) {
       // サーバーがまだ habit を知らない（古い Code.gs）ときは、こちらの内容を残す
       doc = { goal: d.goal || '', habit: ('habit' in d) ? (d.habit || '') : doc.habit, projects: normalize(d.projects) };
