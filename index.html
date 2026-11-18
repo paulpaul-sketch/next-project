@@ -93,6 +93,12 @@
   .done .check i::after { content: ""; position: absolute; left: 5px; top: 1px; width: 5px; height: 10px; border: solid #111318; border-width: 0 2px 2px 0; transform: rotate(45deg); }
   .done .text, .done .rtext { color: var(--stay); text-decoration: line-through; }
 
+  /* 優先タスク（今日のタスク枠の行を長押し・右クリックで付け外し） */
+  .rrow.prio { background: rgba(245, 158, 11, .18); box-shadow: inset 3px 0 0 #f59e0b; }
+  .rrow.prio .rtext, .task.prio .text { font-weight: 700; }
+  .task.prio::before { content: ""; position: absolute; left: 0; top: 1px; bottom: 1px; width: 3px; background: #f59e0b; }
+  .rrow { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+
   /* 今日のタスク枠 */
   .rmark { color: var(--accent); margin-right: 6px; }
   .routines { margin: 18px 14px 0; }
@@ -188,7 +194,7 @@ function normalize(projects) {
     name: String(p.name || ''), color: Number(p.color) || 0, stay: !!p.stay,
     tasks: (p.tasks || []).map((t) => typeof t === 'string'
       ? { text: t, today: '', stay: false, routine: false, done: '' }
-      : { text: String(t.text || ''), today: String(t.today || ''), stay: !!t.stay, routine: !!t.routine, done: String(t.done || '') })
+      : { text: String(t.text || ''), today: String(t.today || ''), stay: !!t.stay, routine: !!t.routine, done: String(t.done || ''), priority: !!t.priority })
   }));
 }
 
@@ -225,7 +231,7 @@ function render() {
           <button class="more" data-menu="${cur}" aria-label="メニュー">⋯</button>
         </div>
         <div class="tasks">${p.tasks.map((t, i) => `
-          <div class="task ${isToday(t) ? 'today' : ''} ${t.stay ? 'stay' : ''} ${isDone(t) ? 'done' : ''}">
+          <div class="task ${isToday(t) ? 'today' : ''} ${t.stay ? 'stay' : ''} ${isDone(t) ? 'done' : ''} ${t.priority ? 'prio' : ''}">
             <button class="check" data-done="${i}" aria-label="完了"><i></i></button>
             <button class="text" data-edit="${i}">${esc(t.text)}</button>
             <button class="pill p-routine ${t.routine ? 'on' : ''}" data-routine="${i}">ルーティン</button>
@@ -241,12 +247,14 @@ function routineHtml() {
   // 今日のタスク = ルーティン ＋「今日」を付けたタスク（ステイ中は除く）
   doc.projects.forEach((p, pi) => p.tasks.forEach((t, ti) => { if (!t.stay && (t.routine || isToday(t))) items.push({ p, pi, t, ti }); }));
   if (!items.length) return '';
+  // 優先タスクを上に（それ以外の順番はそのまま）
+  items.sort((a, b) => (b.t.priority ? 1 : 0) - (a.t.priority ? 1 : 0));
   const left = items.filter((x) => !isDone(x.t)).length;
   return `
       <div class="routines">
         <div class="rhead"><span>今日のタスク</span><span class="rcount">${left ? `残り ${left}` : '完了'}</span></div>
         ${items.map((x) => `
-          <div class="rrow ${isDone(x.t) ? 'done' : ''}">
+          <div class="rrow ${isDone(x.t) ? 'done' : ''} ${x.t.priority && !isDone(x.t) ? 'prio' : ''}" data-prio="${x.pi}:${x.ti}">
             <button class="check" data-rdone="${x.pi}:${x.ti}" aria-label="完了"><i></i></button>
             <button class="rtext" data-ropen="${x.pi}">${x.t.routine ? '<span class="rmark">↻</span>' : ''}${esc(x.t.text)}</button>
             <span class="rproj"><b style="background:${color(x.p)}"></b>${esc(x.p.name)}</span>
@@ -453,6 +461,38 @@ function endDrag() {
   render();
 }
 
+// ---------- 優先タスク（今日のタスク枠の行を長押し、または右クリック） ----------
+function togglePrio(row) {
+  const [pi, ti] = row.dataset.prio.split(':').map(Number);
+  const t = doc.projects[pi] && doc.projects[pi].tasks[ti];
+  if (!t) return;
+  t.priority = !t.priority;
+  if (navigator.vibrate) navigator.vibrate(15);
+  save(); render();
+}
+let prioTimer = null;
+$('main').addEventListener('pointerdown', (e) => {
+  const row = e.target.closest('.rrow');
+  if (!row || e.button > 0) return;
+  const sx = e.clientX, sy = e.clientY;
+  const cancel = () => { clearTimeout(prioTimer); window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', cancel); window.removeEventListener('pointercancel', cancel); };
+  const onMove = (ev) => { if (Math.abs(ev.clientX - sx) > 8 || Math.abs(ev.clientY - sy) > 8) cancel(); };
+  window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', cancel); window.addEventListener('pointercancel', cancel);
+  prioTimer = setTimeout(() => {
+    cancel();
+    suppressClick = true; setTimeout(() => { suppressClick = false; }, 600);
+    togglePrio(row);
+  }, 450);
+});
+$('main').addEventListener('contextmenu', (e) => {
+  const row = e.target.closest('.rrow');
+  if (!row) return;
+  e.preventDefault();
+  if (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) return;   // スマホの長押しは上で処理済み
+  togglePrio(row);
+});
+
+// ---------- 同期 ----------
 function setStatus(s) { $('dot').className = 'dot' + (s === 'busy' ? ' busy' : s === 'err' ? ' err' : ''); }
 function isEditing() {
   const a = document.activeElement;
