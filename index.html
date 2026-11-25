@@ -247,8 +247,9 @@ function routineHtml() {
   // 今日のタスク = ルーティン ＋「今日」を付けたタスク（ステイ中は除く）
   doc.projects.forEach((p, pi) => p.tasks.forEach((t, ti) => { if (!t.stay && (t.routine || isToday(t))) items.push({ p, pi, t, ti }); }));
   if (!items.length) return '';
-  // 優先タスクを上に（それ以外の順番はそのまま）
-  items.sort((a, b) => (b.t.priority ? 1 : 0) - (a.t.priority ? 1 : 0));
+  // 並び順：ルーティン → 優先の今日のタスク → そのほか（それぞれ優先が先、同じ中は元の順番のまま）
+  const rank = (t) => (t.routine ? 0 : 2) + (t.priority ? 0 : 1);
+  items.sort((a, b) => rank(a.t) - rank(b.t));
   const left = items.filter((x) => !isDone(x.t)).length;
   return `
       <div class="routines">
