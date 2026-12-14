@@ -124,6 +124,10 @@
   .entry { display: flex; align-items: center; height: 46px; background: var(--input); border: 1px solid var(--accent-dim); }
   .entry:focus-within { border-color: var(--accent); }
   .entry button { width: 44px; height: 44px; color: var(--accent); font-size: 22px; font-weight: 600; flex: none; }
+  .entry select { flex: none; max-width: 38%; height: 30px; margin-right: 8px; padding: 0 6px; background: var(--input); color: var(--sub); border: 0; border-left: 1px solid var(--line); font: inherit; font-size: 12px; }
+  .entry select option { color: #e8eaee; background: #1c1f27; }
+  .addproj { display: block; width: 100%; min-height: 42px; border: 1px dashed var(--line); border-radius: 10px; color: var(--sub); font-size: 13px; text-align: center; padding: 0 12px; }
+  input.addproj { text-align: left; color: var(--text); border-color: var(--accent-dim); }
   .entry input { padding-right: 12px; }
 
   /* 下から出るメニュー */
@@ -158,7 +162,8 @@
 <footer>
   <div class="entry">
     <button id="add" aria-label="追加">+</button>
-    <input id="entry" enterkeyhint="done" autocomplete="off" placeholder="プロジェクトを入力して Enter">
+    <input id="entry" enterkeyhint="done" autocomplete="off" placeholder="今日のタスクを入力して Enter">
+    <select id="proj" aria-label="プロジェクト"></select>
   </div>
 </footer>
 <div class="sheet-bg" id="sheetBg"><div class="sheet" id="sheet"></div></div>
@@ -175,7 +180,7 @@ try {
 } catch (e) {}
 const PALETTE = ['#118c80', '#4f46e5', '#db2777', '#ea580c', '#7c3aed', '#0284c7', '#65a30d', '#ca8a04'];
 
-let doc = { goal: '', habit: '', projects: [] };
+let doc = { goal: '', habit: '', projects: [], inbox: [] };
 let rev = -1, cur = -1;
 let saveTimer = null, saving = false, dirty = false;
 let lastDone = null, toastTimer = null;
@@ -189,14 +194,25 @@ const isDone = (t) => t.routine && t.done === today();
 const color = (p) => PALETTE[(p.color || 0) % PALETTE.length];
 const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
 
+function normTasks(tasks) {
+  return (tasks || []).map((t) => typeof t === 'string'
+    ? { text: t, today: '', stay: false, routine: false, done: '', priority: false }
+    : { text: String(t.text || ''), today: String(t.today || ''), stay: !!t.stay, routine: !!t.routine, done: String(t.done || ''), priority: !!t.priority });
+}
 function normalize(projects) {
-  return (projects || []).map((p) => ({
-    name: String(p.name || ''), color: Number(p.color) || 0, stay: !!p.stay,
-    tasks: (p.tasks || []).map((t) => typeof t === 'string'
-      ? { text: t, today: '', stay: false, routine: false, done: '' }
-      : { text: String(t.text || ''), today: String(t.today || ''), stay: !!t.stay, routine: !!t.routine, done: String(t.done || ''), priority: !!t.priority })
+  return (projects || []).filter((p) => p && !p.inbox).map((p) => ({
+    name: String(p.name || ''), color: Number(p.color) || 0, stay: !!p.stay, tasks: normTasks(p.tasks)
   }));
 }
+// プロジェクトなしのタスクは、保存時に見えない入れ物（inbox: true）として最後に付けている
+function inboxOf(projects) {
+  const ib = (projects || []).find((p) => p && p.inbox);
+  return ib ? normTasks(ib.tasks) : [];
+}
+const outProjects = () => doc.inbox.length ? doc.projects.concat([{ name: '', color: 0, stay: false, inbox: true, tasks: doc.inbox }]) : doc.projects;
+const taskList = (pi) => pi < 0 ? doc.inbox : (doc.projects[pi] ? doc.projects[pi].tasks : null);
+let entryProj = -1;   // 下の入力欄で選んでいるプロジェクト（-1 = なし）
+let lastTap = {};
 
 // ---------- 描画 ----------
 function render() {
@@ -204,7 +220,7 @@ function render() {
   const m = $('main');
   if (cur < 0 || cur >= doc.projects.length) {
     cur = -1;
-    $('entry').placeholder = 'プロジェクトを入力して Enter';
+    $('entry').placeholder = '今日のタスクを入力して Enter'; $('proj').hidden = false;
     m.innerHTML = `
       <div class="goal"><label for="goal">達成すべき目標</label>
         <input id="goal" placeholder="タップして目標を入力" value="${esc(doc.goal)}" enterkeyhint="done"></div>
@@ -214,13 +230,15 @@ function render() {
         <div class="card ${p.stay ? 'stay' : ''}" data-i="${i}" style="--pc:${color(p)}">
           <button class="name" data-open="${i}">${esc(p.name)}</button>${p.stay ? '<span class="cstay">ステイ</span>' : ''}
           <button class="more" data-menu="${i}" aria-label="メニュー">⋯</button>
-        </div>`).join('') : '<div class="empty">下の欄からプロジェクトを追加</div>'}
+        </div>`).join('') : ''}
+        <button class="addproj" data-addproj>＋ プロジェクトを追加</button>
       </div>${routineHtml()}`;
+    fillProjSelect();
   } else {
     const p = doc.projects[cur];
     const pc = color(p);
     const n = p.tasks.filter(isToday).length;
-    $('entry').placeholder = 'タスクを入力して Enter';
+    $('entry').placeholder = 'タスクを入力して Enter'; $('proj').hidden = true;
     m.innerHTML = `
       <div style="--pc:${pc};--pcbg:${rgba(pc, .22)}">
         <div class="bar">
@@ -246,6 +264,7 @@ function routineHtml() {
   const items = [];
   // 今日のタスク = ルーティン ＋「今日」を付けたタスク（ステイ中は除く）
   doc.projects.forEach((p, pi) => p.tasks.forEach((t, ti) => { if (!t.stay && (t.routine || isToday(t))) items.push({ p, pi, t, ti }); }));
+  doc.inbox.forEach((t, ti) => { if (!t.stay && (t.routine || isToday(t))) items.push({ p: null, pi: -1, t, ti }); });   // プロジェクトなし
   if (!items.length) return '';
   // 並び順：ルーティン → 優先の今日のタスク → そのほか（それぞれ優先が先、同じ中は元の順番のまま）
   const rank = (t) => (t.routine ? 0 : 2) + (t.priority ? 0 : 1);
@@ -257,8 +276,8 @@ function routineHtml() {
         ${items.map((x) => `
           <div class="rrow ${isDone(x.t) ? 'done' : ''} ${x.t.priority && !isDone(x.t) ? 'prio' : ''}" data-prio="${x.pi}:${x.ti}">
             <button class="check" data-rdone="${x.pi}:${x.ti}" aria-label="完了"><i></i></button>
-            <button class="rtext" data-ropen="${x.pi}">${x.t.routine ? '<span class="rmark">↻</span>' : ''}${esc(x.t.text)}</button>
-            <span class="rproj"><b style="background:${color(x.p)}"></b>${esc(x.p.name)}</span>
+            <button class="rtext" data-redit="${x.pi}:${x.ti}">${x.t.routine ? '<span class="rmark">↻</span>' : ''}${esc(x.t.text)}</button>
+            ${x.p ? `<span class="rproj"><b style="background:${color(x.p)}"></b>${esc(x.p.name)}</span>` : ''}
           </div>`).join('')}
       </div>`;
 }
@@ -272,14 +291,21 @@ $('main').addEventListener('click', (e) => {
   if (d.open !== undefined) { cur = +d.open; render(); $('main').scrollTop = 0; return; }
   if (d.back !== undefined) { cur = -1; render(); return; }
   if (d.menu !== undefined) { openMenu(+d.menu); return; }
-  if (d.ropen !== undefined) { cur = +d.ropen; render(); $('main').scrollTop = 0; return; }
+  if (d.addproj !== undefined) { startAddProject(b); return; }
+  if (d.redit !== undefined) {
+    // 今日のタスクの文字：ダブルタップ（ダブルクリック）でその場で修正
+    const now = Date.now();
+    if (lastTap.key === d.redit && now - lastTap.time < 450) { lastTap = {}; startREdit(b, d.redit); }
+    else lastTap = { key: d.redit, time: now };
+    return;
+  }
   if (d.rdone !== undefined) {
     const [pi, ti] = d.rdone.split(':').map(Number);
-    const t = doc.projects[pi] && doc.projects[pi].tasks[ti];
+    const list = taskList(pi), t = list && list[ti];
     if (!t) return;
     if (t.routine) { t.done = isDone(t) ? '' : today(); save(); render(); return; }   // ルーティン → 今日やった
     lastDone = { project: pi, index: ti, task: t };                                    // 今日のタスク → 完了（消す）
-    doc.projects[pi].tasks.splice(ti, 1);
+    list.splice(ti, 1);
     showToast(); save(); render();
     return;
   }
@@ -309,6 +335,49 @@ $('main').addEventListener('click', (e) => {
   }
   if (d.edit !== undefined) { startEdit(b, +d.edit); }
 });
+
+function startREdit(btn, key) {
+  const [pi, ti] = key.split(':').map(Number);
+  const list = taskList(pi), t = list && list[ti];
+  if (!t) return;
+  const input = document.createElement('input');
+  input.className = 'rtext'; input.value = t.text; input.enterKeyHint = 'done';
+  input.style.background = 'var(--hover)'; input.style.padding = '8px 6px';
+  btn.replaceWith(input);
+  input.focus(); input.select();
+  let done = false;
+  const finish = (commit) => {
+    if (done) return; done = true;
+    const v = input.value.trim();
+    if (commit && v && v !== t.text) { t.text = v; save(); }
+    render();
+  };
+  input.addEventListener('keydown', (e) => { if (e.isComposing) return; if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); });
+  input.addEventListener('blur', () => finish(true));
+}
+function startAddProject(btn) {
+  const input = document.createElement('input');
+  input.className = 'addproj'; input.placeholder = '新しいプロジェクトの名前'; input.enterKeyHint = 'done';
+  btn.replaceWith(input);
+  input.focus();
+  let done = false;
+  const finish = (commit) => {
+    if (done) return; done = true;
+    const v = input.value.trim();
+    if (commit && v) { doc.projects.push({ name: v, color: doc.projects.length % PALETTE.length, stay: false, tasks: [] }); save(); }
+    render();
+  };
+  input.addEventListener('keydown', (e) => { if (e.isComposing) return; if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); });
+  input.addEventListener('blur', () => finish(true));
+}
+// 下の入力欄の「プロジェクト」選び（一覧の画面だけ出す）
+function fillProjSelect() {
+  const s = $('proj');
+  if (entryProj >= doc.projects.length) entryProj = -1;
+  s.innerHTML = '<option value="-1">プロジェクトなし</option>' + doc.projects.map((p, i) => `<option value="${i}">${esc(p.name)}</option>`).join('');
+  s.value = String(entryProj);
+  s.style.color = entryProj >= 0 ? color(doc.projects[entryProj]) : '';
+}
 
 function startEdit(btn, i) {
   const p = doc.projects[cur];
@@ -343,12 +412,14 @@ function addEntry() {
   const v = $('entry').value.trim();
   if (!v) return;
   $('entry').value = '';
-  if (cur < 0) doc.projects.push({ name: v, color: doc.projects.length % PALETTE.length, stay: false, tasks: [] });
-  else doc.projects[cur].tasks.push({ text: v, today: '', stay: false, routine: false, done: '' });
+  // 一覧の画面：今日のタスクとして追加（プロジェクトを選んでいればそのプロジェクトに、なければプロジェクトなし）
+  if (cur < 0) (taskList(entryProj) || doc.inbox).push({ text: v, today: today(), stay: false, routine: false, done: '', priority: false });
+  else doc.projects[cur].tasks.push({ text: v, today: '', stay: false, routine: false, done: '', priority: false });
   save(); render();
   $('main').scrollTop = $('main').scrollHeight;
 }
 $('entry').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addEntry(); } });
+$('proj').addEventListener('change', (e) => { entryProj = +e.target.value; fillProjSelect(); });
 $('add').addEventListener('click', () => { if ($('entry').value.trim()) addEntry(); else $('entry').focus(); });
 
 // 完了の取り消し
@@ -358,8 +429,9 @@ function showToast() {
   toastTimer = setTimeout(() => $('toast').classList.remove('show'), 4000);
 }
 $('undo').addEventListener('click', () => {
-  if (lastDone && doc.projects[lastDone.project]) {
-    doc.projects[lastDone.project].tasks.splice(lastDone.index, 0, lastDone.task);
+  const ulist = lastDone && taskList(lastDone.project);
+  if (ulist) {
+    ulist.splice(lastDone.index, 0, lastDone.task);
     lastDone = null; save(); render();
   }
   $('toast').classList.remove('show');
@@ -465,7 +537,7 @@ function endDrag() {
 // ---------- 優先タスク（今日のタスク枠の行を長押し、または右クリック） ----------
 function togglePrio(row) {
   const [pi, ti] = row.dataset.prio.split(':').map(Number);
-  const t = doc.projects[pi] && doc.projects[pi].tasks[ti];
+  const list = taskList(pi), t = list && list[ti];
   if (!t) return;
   t.priority = !t.priority;
   if (navigator.vibrate) navigator.vibrate(15);
@@ -521,7 +593,7 @@ async function flush() {
   if (saving) return;
   saving = true; dirty = false; setStatus('busy');
   try {
-    const r = await api({ goal: doc.goal, habit: doc.habit, projects: doc.projects });
+    const r = await api({ goal: doc.goal, habit: doc.habit, projects: outProjects() });
     rev = r.rev; cache(); setStatus('');
   } catch (e) {
     dirty = true; setStatus('err');
@@ -542,7 +614,7 @@ async function pull() {
     }
     if (d.rev !== rev) {
       // サーバーがまだ habit を知らない（古い Code.gs）ときは、こちらの内容を残す
-      doc = { goal: d.goal || '', habit: ('habit' in d) ? (d.habit || '') : doc.habit, projects: normalize(d.projects) };
+      doc = { goal: d.goal || '', habit: ('habit' in d) ? (d.habit || '') : doc.habit, projects: normalize(d.projects), inbox: inboxOf(d.projects) };
       rev = d.rev; cache(); render();
     }
   } catch (e) {
@@ -569,7 +641,7 @@ function askKey(msg) {
 
 try {
   const c = JSON.parse(localStorage.getItem('np-cache') || 'null');
-  if (c && c.doc) { doc = { goal: c.doc.goal || '', habit: c.doc.habit || '', projects: normalize(c.doc.projects) }; rev = c.rev; }
+  if (c && c.doc) { doc = { goal: c.doc.goal || '', habit: c.doc.habit || '', projects: normalize(c.doc.projects), inbox: normTasks(c.doc.inbox) }; rev = c.rev; }
 } catch (e) {}
 if (KEY) { render(); pull(); } else askKey();
 setInterval(pull, 15000);
