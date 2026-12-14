@@ -133,7 +133,7 @@
   /* 下から出るメニュー */
   .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; align-items: flex-end; z-index: 10; }
   .sheet-bg.show { display: flex; }
-  .sheet { width: 100%; background: var(--header); padding: 12px 12px max(16px, env(safe-area-inset-bottom)); border-radius: 14px 14px 0 0; }
+  .sheet { width: 100%; background: var(--header); padding: 12px 12px max(16px, env(safe-area-inset-bottom)); border-radius: 14px 14px 0 0; max-height: 80vh; overflow-y: auto; }
   .sheet .title { color: var(--sub); font-size: 12px; padding: 4px 6px 10px; }
   .sheet .rename { display: flex; gap: 8px; margin-bottom: 8px; }
   .sheet .rename input { background: var(--input); border: 1px solid var(--line); padding: 10px 12px; }
@@ -535,13 +535,28 @@ function endDrag() {
 }
 
 // ---------- 優先タスク（今日のタスク枠の行を長押し、または右クリック） ----------
+// 今日のタスクの長押し（右クリック）メニュー：優先・プロジェクトを変える
 function togglePrio(row) {
   const [pi, ti] = row.dataset.prio.split(':').map(Number);
   const list = taskList(pi), t = list && list[ti];
   if (!t) return;
-  t.priority = !t.priority;
   if (navigator.vibrate) navigator.vibrate(15);
-  save(); render();
+  $('sheet').innerHTML = `
+    <div class="title">${esc(t.text)}</div>
+    <button class="item" id="tmPrio">${t.priority ? '優先を外す' : '優先にする'}</button>
+    <div class="title" style="padding-top:14px">プロジェクトを変える</div>
+    <button class="item" data-move="-1">${pi < 0 ? '✓ ' : ''}プロジェクトなし</button>
+    ${doc.projects.map((p, i) => `<button class="item" data-move="${i}" style="color:${color(p)}">${i === pi ? '✓ ' : ''}${esc(p.name)}</button>`).join('')}
+    <button class="item" id="tmClose">閉じる</button>`;
+  $('sheetBg').classList.add('show');
+  $('tmPrio').onclick = () => { t.priority = !t.priority; save(); closeMenu(); };
+  $('sheet').querySelectorAll('[data-move]').forEach((b) => b.onclick = () => {
+    const to = +b.dataset.move;
+    // 今いる場所から外して、選んだプロジェクト（またはプロジェクトなし）の最後に入れる
+    if (to !== pi && taskList(to)) { list.splice(list.indexOf(t), 1); taskList(to).push(t); save(); }
+    closeMenu();
+  });
+  $('tmClose').onclick = closeMenu;
 }
 let prioTimer = null;
 $('main').addEventListener('pointerdown', (e) => {
